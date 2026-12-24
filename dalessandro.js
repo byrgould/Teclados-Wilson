@@ -182,7 +182,7 @@ export function renderDalessandroKeyboard() {
       
       mosaics.forEach(mosaicDir => {
         let targetHexId = shiftMosaic(baseHexId, mosaicDir);
-        const hex = HexGrid.hexagons.find(h => h.id === targetHexId);
+        const hex = HexGrid.getHexById(targetHexId);
         
         if (hex) {
           let ratioFontSize = note.ratio.length > 8 ? "0.6em" : "0.75em";
@@ -252,7 +252,7 @@ export function renderDalessandroKeyboard() {
     
     mosaics.forEach(mosaicDir => {
       let targetHexId = shiftMosaic(baseHexId, mosaicDir);
-      const hex = HexGrid.hexagons.find(h => h.id === targetHexId);
+      const hex = HexGrid.getHexById(targetHexId);
       
       if (hex) {
         HexGrid.setText(targetHexId, `<tspan x="0" dy="-0.3em" font-size="0.75em">${rootNote.ratio}</tspan><tspan x="0" dy="1.4em" font-size="0.6em" fill="#a0a0ff" font-weight="bold">${rootNote.wilsonDegree}</tspan>`);

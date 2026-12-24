@@ -100,11 +100,10 @@ function getDirectionsFromDegree(refDegree) {
     return directions;
 }
 
-function getFillColor(degree, octave, mosaic, referenceDegree = -1) {
+function getFillColor(degree, octave, mosaic, directions = null) {
   let rgbaStr = degreeColors[degree];
   
-  if (referenceDegree !== -1) {
-     const directions = getDirectionsFromDegree(referenceDegree);
+  if (directions) {
      const dir = directions[degree];
      if (dir === 'root') {
         rgbaStr = 'rgba(59, 130, 246, 0.9)'; // Blue
@@ -154,16 +153,17 @@ export function renderEdo31Keyboard(referenceDegree = -1, isInit = false) {
   
   const octaves = [-1, 0, 1];
   const mosaics = [-1, 0, 1]; // -1 = Tessellate Down, 0 = Center, 1 = Tessellate Up
+  const directions = referenceDegree !== -1 ? getDirectionsFromDegree(referenceDegree) : null;
   
   function getHexByExactOffset(hexId, dCol, dRow) {
     const parts = hexId.split('-');
     const c = parseInt(parts[1]) + dCol;
     const r = parseInt(parts[2]) + dRow;
-    return HexGrid.hexagons.find(h => h.id === `hex-${c}-${r}`);
+    return HexGrid.getHexById(`hex-${c}-${r}`);
   }
 
   function applyMosaicOffset(hexId, mosaic) {
-    if (mosaic === 0) return HexGrid.hexagons.find(h => h.id === hexId);
+    if (mosaic === 0) return HexGrid.getHexById(hexId);
     const parts = hexId.split('-');
     let c = parseInt(parts[1]);
     let r = parseInt(parts[2]);
@@ -176,7 +176,7 @@ export function renderEdo31Keyboard(referenceDegree = -1, isInit = false) {
       c += 1;
       r += isEven ? 2 : 3;
     }
-    return HexGrid.hexagons.find(h => h.id === `hex-${c}-${r}`);
+    return HexGrid.getHexById(`hex-${c}-${r}`);
   }
   
   mosaics.forEach(mosaic => {
@@ -196,7 +196,7 @@ export function renderEdo31Keyboard(referenceDegree = -1, isInit = false) {
         // Prevent overwriting a center tile with a faint tessellation tile
         if (targetHex.noteDegree !== undefined && mosaic !== 0) return; 
         
-        renderKey(targetHex, note.degree, octave, mosaic, referenceDegree);
+        renderKey(targetHex, note.degree, octave, mosaic, directions);
       });
     });
 
@@ -206,7 +206,7 @@ export function renderEdo31Keyboard(referenceDegree = -1, isInit = false) {
     if (oct2Root) {
       oct2Root = applyMosaicOffset(oct2Root.id, mosaic);
       if (oct2Root && !(oct2Root.noteDegree !== undefined && mosaic !== 0)) {
-        renderKey(oct2Root, 0, 2, mosaic, referenceDegree);
+        renderKey(oct2Root, 0, 2, mosaic, directions);
       }
     }
   });
@@ -223,12 +223,12 @@ export function renderEdo31Keyboard(referenceDegree = -1, isInit = false) {
   }
 }
 
-function renderKey(targetHex, renderDegree, octave, mosaic, referenceDegree) {
+function renderKey(targetHex, renderDegree, octave, mosaic, directions = null) {
   HexGrid.setText(targetHex.id, formatHexText(renderDegree, octave, mosaic));
   targetHex.noteDegree = renderDegree;
   targetHex.noteOctave = octave;
   
-  const color = getFillColor(renderDegree, octave, mosaic, referenceDegree);
+  const color = getFillColor(renderDegree, octave, mosaic, directions);
   HexGrid.setHexColor(targetHex.id, color);
   
   const poly = targetHex.polygon;

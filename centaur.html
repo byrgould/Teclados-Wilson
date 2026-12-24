@@ -261,6 +261,7 @@
 
   <script type="module">
     import { initCentaurModule } from './centaur.js';
+    import { initOscClient } from './osc-client.js';
     initCentaurModule('hex-container');
 
     // Toggle UI Panel Logic
@@ -273,129 +274,9 @@
       }
     });
 
-    // --- OSC WEBSOCKET & LOGIC ---
-    class OSCMessage {
-      constructor(address, types, args) {
-        this.address = address;
-        this.types = "," + types;
-        this.args = args;
-      }
-      encode() {
-        const addrBuf = this.stringToBuffer(this.address);
-        const typesBuf = this.stringToBuffer(this.types);
-        const argsBuf = this.argsToBuffer();
-        const totalSize = addrBuf.length + typesBuf.length + argsBuf.length;
-        const buffer = new Uint8Array(totalSize);
-        buffer.set(addrBuf, 0);
-        buffer.set(typesBuf, addrBuf.length);
-        buffer.set(argsBuf, addrBuf.length + typesBuf.length);
-        return buffer.buffer;
-      }
-      stringToBuffer(str) {
-        const content = new TextEncoder().encode(str);
-        const len = content.length + 1;
-        const paddedLen = Math.ceil(len / 4) * 4;
-        const buffer = new Uint8Array(paddedLen);
-        buffer.set(content);
-        return buffer;
-      }
-      argsToBuffer() {
-        let size = 0;
-        const tChars = this.types.substring(1).split("");
-        tChars.forEach(t => { if (t==="i" || t==="f") size += 4; });
-        const buffer = new ArrayBuffer(size);
-        const view = new DataView(buffer);
-        let offset = 0;
-        tChars.forEach((t, idx) => {
-          if (t === "i") { view.setInt32(offset, this.args[idx], false); offset += 4; }
-          else if (t === "f") { view.setFloat32(offset, this.args[idx], false); offset += 4; }
-        });
-        return new Uint8Array(buffer);
-      }
-    }
-
-    // --- OSC STATE & SOCKET ---
-    window.oscStatus = {
-      enabled: false,
-      linked: false,
-      ip: "127.0.0.1",
-      port: 57120,
-      socket: null
-    };
-
-    const oscMonitor = document.getElementById("osc-monitor");
-    const oscLog = [];
+    initOscClient({ precision: 1, bindOctaveSelect: false });
     
-    function updateOscMonitor(msg) {
-      oscLog.push(msg);
-      if (oscLog.length > 3) oscLog.shift();
-      if (oscMonitor) {
-        oscMonitor.textContent = '';
-        oscLog.forEach(function(entry, i) {
-          if (i > 0) oscMonitor.appendChild(document.createElement('br'));
-          oscMonitor.appendChild(document.createTextNode(entry));
-        });
-      }
-    }
-
-    function updateStatusVisuals() {
-      const ledSend = document.getElementById("osc-led-send");
-      if (ledSend) ledSend.style.background = oscStatus.enabled ? "#2b8a3e" : "#ff9b9b";
-      const ledLink = document.getElementById("osc-led-link");
-      if (ledLink) ledLink.style.background = oscStatus.linked ? "#2b8a3e" : "#ff9b9b";
-    }
-
-    function connectWS() {
-      if (oscStatus.socket) oscStatus.socket.close();
-      const wsUrl = `ws://${window.location.hostname || "localhost"}:8081`;
-      oscStatus.socket = new WebSocket(wsUrl);
-      oscStatus.socket.binaryType = "arraybuffer";
-
-      oscStatus.socket.onopen = () => {
-        oscStatus.linked = true;
-        updateStatusVisuals();
-        updateOscMonitor("Vínculo Bridge Establecido (WS)");
-      };
-
-      oscStatus.socket.onclose = () => {
-        oscStatus.linked = false;
-        updateStatusVisuals();
-        updateOscMonitor("Vínculo Bridge Perdido. Reintentando...");
-        setTimeout(connectWS, 5000);
-      };
-    }
-    
-    connectWS();
-
-    document.getElementById("osc-ip").addEventListener("input", (e) => oscStatus.ip = e.target.value);
-    document.getElementById("osc-port").addEventListener("input", (e) => oscStatus.port = parseInt(e.target.value) || 0);
-    document.getElementById("osc-toggle").addEventListener("change", (e) => {
-      oscStatus.enabled = e.target.checked;
-      updateStatusVisuals();
-      updateOscMonitor(oscStatus.enabled ? "OSC Habilitado" : "OSC Deshabilitado");
-    });
-
-    function sendOSC(address, types, args) {
-      const forcedTypes = types.replace(/i/g, "f");
-      const visualArgs = args.map(a => typeof a === "number" ? a.toFixed(1) : a).join(", ");
-      updateOscMonitor(`[${address}, ${visualArgs}]`);
-
-      if (oscStatus.enabled && oscStatus.linked && oscStatus.socket.readyState === WebSocket.OPEN) {
-        const msg = new OSCMessage(address, forcedTypes, args);
-        const encoded = msg.encode();
-        
-        oscStatus.socket.send(JSON.stringify({
-          type: "osc",
-          ip: oscStatus.ip,
-          port: oscStatus.port,
-          message: Array.from(new Uint8Array(encoded))
-        }));
-      }
-    }
-
     // --- BIND GLOBALS FOR HEXGRID.JS ---
-    window.dispatchOSC = sendOSC;
-    
     window.getActiveEdo = function() {
       const sizeSelect = document.getElementById('centaur-size');
       return sizeSelect ? parseInt(sizeSelect.value, 10) : 12;
@@ -407,19 +288,6 @@
       const edo = window.getActiveEdo();
       return base + (hostOctave * edo);
     };
-
-
-    
-
-    
-
-    document.getElementById("btn-panic-notes").addEventListener("click", () => {
-       sendOSC("/allnotesoff", "", []);
-    });
-
-    document.getElementById("btn-panic-sound").addEventListener("click", () => {
-       sendOSC("/allsoundoff", "", []);
-    });
   </script>
 
   <button id="mode-toggle">Modo de ejecución</button>

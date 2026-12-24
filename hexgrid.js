@@ -18,6 +18,12 @@
  * es un componente agnóstico ("dumb component") que es controlado por
  * los módulos específicos (ej. edo53.js, partch.js).
  */
+const ALLOWED_TSPAN_ATTRS = new Set([
+  'x', 'y', 'dx', 'dy', 'font-size', 'font-weight', 'fill', 'opacity', 'text-anchor'
+]);
+const TSPAN_REGEX = /<tspan([^>]*)>([\s\S]*?)<\/tspan>/gi;
+const TSPAN_ATTR_REGEX = /([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
 const HexGrid = {
   // 1. HexGrid config
   /**
@@ -40,11 +46,13 @@ const HexGrid = {
   },
 
   hexagons: [],
+  hexById: new Map(),
   activeNotesMap: new Map(), // Tracks active overlapping notes by noteFloat
 
   // 2. HexGrid.generate() -> creates the hexagon array with metadata
   generate() {
     this.hexagons = [];
+    this.hexById = new Map();
     let count = 0;
     
     // Generate grid coordinates
@@ -52,13 +60,15 @@ const HexGrid = {
       for (let col = 0; col < this.config.cols; col++) {
         if (count >= this.config.totalCells) break;
         
-        this.hexagons.push({
+        const hex = {
           id: `hex-${col}-${row}`,
           col: col,
           row: row,
           index: count,
           zoneData: null
-        });
+        };
+        this.hexagons.push(hex);
+        this.hexById.set(hex.id, hex);
         count++;
       }
     }
@@ -105,6 +115,19 @@ const HexGrid = {
     
     // Wrapper group
     const g = document.createElementNS(svgNS, 'g');
+
+    // Reusable hover highlight overlay (avoids recreating polygon nodes on mouseenter)
+    const hoverLayer = document.createElementNS(svgNS, 'g');
+    hoverLayer.setAttribute('id', 'hover-layer');
+    hoverLayer.style.pointerEvents = 'none';
+
+    const hoverPolygon = document.createElementNS(svgNS, 'polygon');
+    hoverPolygon.setAttribute('points', polygonPoints);
+    hoverPolygon.setAttribute('fill', 'none');
+    hoverPolygon.setAttribute('stroke', '#ffffff');
+    hoverPolygon.setAttribute('stroke-width', '3');
+    hoverPolygon.style.display = 'none';
+    hoverLayer.appendChild(hoverPolygon);
     
     // Render each hexagon
     this.hexagons.forEach(hex => {
@@ -150,6 +173,7 @@ const HexGrid = {
       let isPressed = false;
       let activeNoteKey = null;
       let activeNoteFloat = null;
+      let activeMidiNote = null;
 
       let isHovering = false;
 
@@ -183,7 +207,8 @@ const HexGrid = {
               const userBase = parseInt(window.userBaseMidiNote !== undefined ? window.userBaseMidiNote : 60, 10);
               const pureDegree = parseFloat(hex.noteDegree) + (parseInt(hex.noteOctave || 0) * edo);
               const midiNote = Math.max(0, Math.min(127, Math.round(userBase + pureDegree)));
-              window.dispatchMIDI('noteon', midiNote, 127, activeNoteFloat);
+              activeMidiNote = midiNote;
+              window.dispatchMIDI('noteon', activeMidiNote, 127, activeNoteFloat);
             }
           } else {
             console.log(`[HexGrid] Note ON Suppressed (Overlap) -> id: ${hex.id}, noteFloat: ${activeNoteFloat}`);
@@ -232,11 +257,13 @@ const HexGrid = {
               //   window.dispatchOSC('/mnote', 'ff', [activeNoteFloat, 0.0]);
               // }
               if (typeof window.dispatchMIDI === 'function') {
-                const edo = typeof window.getActiveEdo === 'function' ? window.getActiveEdo() : 12;
-                const base = typeof window.getOscBaseFloat === 'function' ? window.getOscBaseFloat() : 0.0;
-                const userBase = parseInt(window.userBaseMidiNote !== undefined ? window.userBaseMidiNote : 60, 10);
-                const pureDegree = (activeNoteFloat - base); // Reverse engineering pure degree from activeNoteFloat
-                const midiNote = Math.max(0, Math.min(127, Math.round(userBase + pureDegree)));
+                let midiNote = activeMidiNote;
+                if (midiNote === null) {
+                  const base = typeof window.getOscBaseFloat === 'function' ? window.getOscBaseFloat() : 0.0;
+                  const userBase = parseInt(window.userBaseMidiNote !== undefined ? window.userBaseMidiNote : 60, 10);
+                  const pureDegree = (activeNoteFloat - base); // Fallback if turnOn did not record midiNote
+                  midiNote = Math.max(0, Math.min(127, Math.round(userBase + pureDegree)));
+                }
                 window.dispatchMIDI('noteoff', midiNote, 0, activeNoteFloat);
               }
             } else {
@@ -246,6 +273,7 @@ const HexGrid = {
           
           activeNoteKey = null;
           activeNoteFloat = null;
+          activeMidiNote = null;
         }
         
         // Temporary Monitor Update
@@ -275,18 +303,8 @@ const HexGrid = {
       // Hover interaction logic
       polygon.addEventListener('mouseenter', () => {
         isHovering = true;
-        
-        // Crear borde de ayuda visual en la capa superior sin alterar el DOM original
-        if (this.hoverLayer) {
-          this.hoverLayer.innerHTML = '';
-          const duplicate = document.createElementNS(svgNS, 'polygon');
-          duplicate.setAttribute('points', polygonPoints);
-          duplicate.setAttribute('fill', 'none');
-          duplicate.setAttribute('stroke', '#ffffff');
-          duplicate.setAttribute('stroke-width', '3');
-          duplicate.setAttribute('transform', hexGroup.getAttribute('transform'));
-          this.hoverLayer.appendChild(duplicate);
-        }
+        hoverPolygon.setAttribute('transform', hexGroup.getAttribute('transform'));
+        hoverPolygon.style.display = '';
 
         if (!isPressed && !hex.bgColor && !hex.isHighlighted) {
           polygon.setAttribute('fill', hoverColor);
@@ -295,9 +313,7 @@ const HexGrid = {
       
       polygon.addEventListener('mouseleave', () => {
         isHovering = false;
-        if (this.hoverLayer) {
-          this.hoverLayer.innerHTML = '';
-        }
+        hoverPolygon.style.display = 'none';
         
         // Restaurar estado visual del relleno
         if (hex.isHighlighted) {
@@ -334,10 +350,6 @@ const HexGrid = {
       g.appendChild(hexGroup);
     });
 
-    const hoverLayer = document.createElementNS(svgNS, 'g');
-    hoverLayer.setAttribute('id', 'hover-layer');
-    hoverLayer.style.pointerEvents = 'none';
-
     const viewportGroup = document.createElementNS(svgNS, 'g');
     viewportGroup.setAttribute('id', 'viewport-group');
     viewportGroup.appendChild(g);
@@ -350,8 +362,18 @@ const HexGrid = {
     let zoom = 1;
     let panX = 0;
     let panY = 0;
-    const viewBoxW = svgWidth + 20;
-    const viewBoxH = svgHeight + 20;
+    const defaultViewBox = { x: -10, y: -10, width: svgWidth + 20, height: svgHeight + 20 };
+
+    const getViewBox = () => {
+      const attr = svg.getAttribute('viewBox');
+      if (attr) {
+        const parts = attr.trim().split(/[\s,]+/).map(Number);
+        if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+          return { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
+        }
+      }
+      return defaultViewBox;
+    };
     
     let updateTransform = () => {
       zoom = Math.max(1, Math.min(zoom, 10)); // max 10x
@@ -360,10 +382,11 @@ const HexGrid = {
         panX = 0;
         panY = 0;
       } else {
-        const maxPanX = 10 * (zoom - 1);
-        const minPanX = (viewBoxW - 10) * (1 - zoom);
-        const maxPanY = 10 * (zoom - 1);
-        const minPanY = (viewBoxH - 10) * (1 - zoom);
+        const vb = getViewBox();
+        const maxPanX = vb.x * (1 - zoom);
+        const minPanX = (vb.x + vb.width) * (1 - zoom);
+        const maxPanY = vb.y * (1 - zoom);
+        const minPanY = (vb.y + vb.height) * (1 - zoom);
         
         panX = Math.min(maxPanX, Math.max(minPanX, panX));
         panY = Math.min(maxPanY, Math.max(minPanY, panY));
@@ -381,10 +404,12 @@ const HexGrid = {
       
       if (e.ctrlKey || e.metaKey) {
         const rect = svg.getBoundingClientRect();
-        const ratioX = viewBoxW / rect.width;
-        const ratioY = viewBoxH / rect.height;
-        const svgMouseX = (e.clientX - rect.left) * ratioX - 10;
-        const svgMouseY = (e.clientY - rect.top) * ratioY - 10;
+        if (rect.width === 0 || rect.height === 0) return;
+        const vb = getViewBox();
+        const ratioX = vb.width / rect.width;
+        const ratioY = vb.height / rect.height;
+        const svgMouseX = vb.x + (e.clientX - rect.left) * ratioX;
+        const svgMouseY = vb.y + (e.clientY - rect.top) * ratioY;
         
         const scaleFactor = e.deltaY > 0 ? 0.92 : 1.08;
         const newZoom = Math.max(1, Math.min(zoom * scaleFactor, 10));
@@ -398,8 +423,10 @@ const HexGrid = {
       } else {
         if (zoom > 1) {
           const rect = svg.getBoundingClientRect();
-          const ratioX = viewBoxW / rect.width;
-          const ratioY = viewBoxH / rect.height;
+          if (rect.width === 0 || rect.height === 0) return;
+          const vb = getViewBox();
+          const ratioX = vb.width / rect.width;
+          const ratioY = vb.height / rect.height;
           panX -= (e.deltaX * ratioX);
           panY -= (e.deltaY * ratioY);
           updateTransform();
@@ -427,8 +454,10 @@ const HexGrid = {
       if (!isMousePanning || zoom <= 1 || document.body.classList.contains('performance-mode')) return;
       
       const rect = svg.getBoundingClientRect();
-      const ratioX = viewBoxW / rect.width;
-      const ratioY = viewBoxH / rect.height;
+      if (rect.width === 0 || rect.height === 0) return;
+      const vb = getViewBox();
+      const ratioX = vb.width / rect.width;
+      const ratioY = vb.height / rect.height;
       
       panX += (e.clientX - lastMouseX) * ratioX;
       panY += (e.clientY - lastMouseY) * ratioY;
@@ -481,8 +510,10 @@ const HexGrid = {
 
       if (e.touches.length === 1 && isTouchPanning && zoom > 1) {
         const rect = svg.getBoundingClientRect();
-        const ratioX = viewBoxW / rect.width;
-        const ratioY = viewBoxH / rect.height;
+        if (rect.width === 0 || rect.height === 0) return;
+        const vb = getViewBox();
+        const ratioX = vb.width / rect.width;
+        const ratioY = vb.height / rect.height;
         
         panX += (e.touches[0].clientX - lastTouchPanX) * ratioX;
         panY += (e.touches[0].clientY - lastTouchPanY) * ratioY;
@@ -496,8 +527,6 @@ const HexGrid = {
         );
         const scale = currentDist / initialPinchDist;
         zoom = initialPinchZoom * scale;
-        zoom = Math.max(minZoom, Math.min(zoom, maxZoom));
-        clampPan();
         updateTransform();
       }
     }, { passive: false });
@@ -524,7 +553,18 @@ const HexGrid = {
 
   // 4. HexGrid.getHex(col, row) -> returns hexagon data object
   getHex(col, row) {
+    if (this.hexById && this.hexById.size > 0) {
+      return this.hexById.get(`hex-${col}-${row}`) || null;
+    }
     return this.hexagons.find(h => h.col === col && h.row === row) || null;
+  },
+
+  // O(1) lookup by id with safe fallback if hexagons was populated manually
+  getHexById(id) {
+    if (this.hexById && this.hexById.size > 0) {
+      return this.hexById.get(id) || null;
+    }
+    return this.hexagons.find(h => h.id === id) || null;
   },
 
   // 5. HexGrid.setZone(hexIds[], zoneData) -> stub for future implementation
@@ -535,18 +575,30 @@ const HexGrid = {
 
   // 6. HexGrid.setText(id, text) -> updates the text of a specific hexagon
   setText(id, text) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     if (hex) {
       hex.text = text;
       if (hex.textNode) {
-        // Safe DOM construction: parse tspan elements without raw innerHTML
-        if (/<tspan[\s>]/i.test(text)) {
-          const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg"><text>${text}</text></svg>`;
-          const parsed = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml');
-          const parsedText = parsed.querySelector('text');
-          while (hex.textNode.firstChild) hex.textNode.removeChild(hex.textNode.firstChild);
-          if (parsedText) {
-            while (parsedText.firstChild) hex.textNode.appendChild(parsedText.firstChild);
+        // Safe direct SVG tspan construction without DOMParser or raw innerHTML
+        if (typeof text === 'string' && /<tspan[\s>]/i.test(text)) {
+          const matches = Array.from(text.matchAll(TSPAN_REGEX));
+          if (matches.length > 0) {
+            const svgNS = 'http://www.w3.org/2000/svg';
+            while (hex.textNode.firstChild) hex.textNode.removeChild(hex.textNode.firstChild);
+            for (const [, rawAttrs, content] of matches) {
+              const tspan = document.createElementNS(svgNS, 'tspan');
+              for (const attrMatch of rawAttrs.matchAll(TSPAN_ATTR_REGEX)) {
+                const attrName = attrMatch[1].toLowerCase();
+                const attrVal = attrMatch[2] !== undefined ? attrMatch[2] : attrMatch[3];
+                if (ALLOWED_TSPAN_ATTRS.has(attrName)) {
+                  tspan.setAttribute(attrName, attrVal);
+                }
+              }
+              tspan.textContent = content;
+              hex.textNode.appendChild(tspan);
+            }
+          } else {
+            hex.textNode.textContent = text;
           }
         } else {
           hex.textNode.textContent = text;
@@ -559,7 +611,7 @@ const HexGrid = {
 
   // 6.5. HexGrid.setNoteData(id, degree, octave) -> updates text and stores OSC metadata
   setNoteData(id, degree, octave) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     if (hex) {
       hex.text = degree.toString();
       hex.noteDegree = parseInt(degree);
@@ -571,7 +623,7 @@ const HexGrid = {
   },
 
   getNoteOctave(id) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     return hex ? hex.noteOctave : undefined;
   },
 
@@ -638,7 +690,7 @@ const HexGrid = {
 
   // 8. HexGrid.getHexByWilsonCoords(startId, stepsX, stepsY)
   getHexByWilsonCoords(startId, stepsX, stepsY) {
-    const startHex = this.hexagons.find(h => h.id === startId);
+    const startHex = this.getHexById(startId);
     if (!startHex) {
       console.error(`[HexGrid] getHexByWilsonCoords: startId ${startId} not found.`);
       return null;
@@ -654,19 +706,24 @@ const HexGrid = {
   },
 
   getText(id) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     return hex && hex.textNode ? hex.textNode.textContent : '';
   },
 
   clearText(id) {
-    const hex = this.hexagons.find(h => h.id === id);
-    if (hex && hex.textNode) {
-      hex.textNode.textContent = '';
+    const hex = this.getHexById(id);
+    if (hex) {
+      hex.text = '';
+      hex.noteDegree = undefined;
+      hex.noteOctave = undefined;
+      if (hex.textNode) {
+        hex.textNode.textContent = '';
+      }
     }
   },
 
   setHexColor(id, color) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     if (hex && hex.polygon) {
       hex.bgColor = color;
       hex.polygon.setAttribute('fill', color);
@@ -674,7 +731,7 @@ const HexGrid = {
   },
 
   getHexColor(id) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     if (hex && hex.polygon) {
       return hex.polygon.getAttribute('fill');
     }
@@ -691,7 +748,7 @@ const HexGrid = {
   },
 
   highlightHex(id) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     if (hex && hex.polygon) {
       hex.polygon.setAttribute('stroke', '#ffff00');
       hex.polygon.setAttribute('stroke-width', '3');
@@ -699,7 +756,7 @@ const HexGrid = {
   },
 
   removeHighlightHex(id) {
-    const hex = this.hexagons.find(h => h.id === id);
+    const hex = this.getHexById(id);
     if (hex && hex.polygon) {
       hex.polygon.setAttribute('stroke', this.config.strokeColor);
       hex.polygon.setAttribute('stroke-width', this.config.strokeWidth.toString());
@@ -763,8 +820,9 @@ const HexGrid = {
         window.dispatchOSC('/allnotesoff', '', []);
       }
       if (typeof window.dispatchMIDI === 'function') {
-        // Enviar Control Change 123 (All Notes Off) en canal 1 por defecto
+        // Send Control Change 123 (All Notes Off) and panic event for bridge/midiControl compatibility
         window.dispatchMIDI('controlchange', 123, 0);
+        window.dispatchMIDI('panic', 0, 0);
       }
     }
   },
@@ -822,57 +880,73 @@ if (typeof window !== 'undefined') {
               channel: window.userMidiChannel,
               note: noteNumber,
               velocity: velocity,
-              noteFloat: noteFloat
+              noteFloat: noteFloat,
+              oscEnabled: Boolean(window.oscStatus.enabled),
+              ip: window.oscStatus.ip,
+              port: window.oscStatus.port
           }));
       }
   };
 }
 
 // UI Injector
+export function injectMidiConfigUI(targetDoc = (typeof document !== 'undefined' ? document : null), targetWin = (typeof window !== 'undefined' ? window : null)) {
+  if (!targetDoc || !targetWin) return;
+  const uiPanel = targetDoc.getElementById('ui-panel')
+    || targetDoc.getElementById('panel-content')
+    || targetDoc.getElementById('side-panel');
+  if (!uiPanel || targetDoc.getElementById('global-midi-channel')) return;
+
+  const midiConfigContainer = targetDoc.createElement('div');
+  midiConfigContainer.style.marginTop = '15px';
+  midiConfigContainer.style.paddingTop = '15px';
+  midiConfigContainer.style.borderTop = '1px solid rgba(255,255,255,0.2)';
+  midiConfigContainer.innerHTML = `
+      <div class="ui-title">Configuración MIDI (Salida)</div>
+      <div class="input-group" style="display: flex; gap: 10px; margin-bottom: 5px;">
+          <div style="flex: 1;">
+              <label style="font-size: 0.8rem; color: #ccc;">Canal MIDI</label>
+              <select id="global-midi-channel" style="width: 100%; padding: 4px; background: rgba(0,0,0,0.5); color: white; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px;">
+                  ${Array.from({length: 16}, (_, i) => '<option value="' + (i+1) + '">' + (i+1) + '</option>').join('')}
+              </select>
+          </div>
+          <div style="flex: 1;">
+              <label style="font-size: 0.8rem; color: #ccc;">Base Nota (Grado 0)</label>
+              <input type="number" id="global-midi-base" min="0" max="127" style="width: 100%; padding: 4px; background: rgba(0,0,0,0.5); color: white; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px;">
+          </div>
+      </div>
+      <div style="font-size: 0.75rem; color: #888;">
+          El Canal MIDI y la Nota Base determinan qué envía este teclado al Bridge / midiControl.
+      </div>
+  `;
+
+  uiPanel.appendChild(midiConfigContainer);
+
+  const chSelect = targetDoc.getElementById('global-midi-channel');
+  const baseInput = targetDoc.getElementById('global-midi-base');
+
+  chSelect.value = targetWin.userMidiChannel !== undefined ? targetWin.userMidiChannel : 1;
+  baseInput.value = targetWin.userBaseMidiNote !== undefined ? targetWin.userBaseMidiNote : 60;
+
+  const setStorageItem = (key, value) => {
+    try {
+      if (targetWin.localStorage) targetWin.localStorage.setItem(key, value);
+    } catch {}
+  };
+
+  chSelect.addEventListener('change', (e) => {
+      targetWin.userMidiChannel = parseInt(e.target.value, 10);
+      setStorageItem('userMidiChannel', targetWin.userMidiChannel);
+  });
+
+  baseInput.addEventListener('change', (e) => {
+      targetWin.userBaseMidiNote = parseInt(e.target.value, 10);
+      setStorageItem('userBaseMidiNote', targetWin.userBaseMidiNote);
+  });
+}
+
 if (typeof document !== 'undefined') {
   document.addEventListener("DOMContentLoaded", () => {
-      const uiPanel = document.getElementById('ui-panel');
-      if (!uiPanel) return;
-
-      const midiConfigContainer = document.createElement('div');
-      midiConfigContainer.style.marginTop = '15px';
-      midiConfigContainer.style.paddingTop = '15px';
-      midiConfigContainer.style.borderTop = '1px solid rgba(255,255,255,0.2)';
-      midiConfigContainer.innerHTML = `
-          <div class="ui-title">Configuración MIDI (Salida)</div>
-          <div class="input-group" style="display: flex; gap: 10px; margin-bottom: 5px;">
-              <div style="flex: 1;">
-                  <label style="font-size: 0.8rem; color: #ccc;">Canal MIDI</label>
-                  <select id="global-midi-channel" style="width: 100%; padding: 4px; background: rgba(0,0,0,0.5); color: white; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px;">
-                      ${Array.from({length: 16}, (_, i) => '<option value="' + (i+1) + '">' + (i+1) + '</option>').join('')}
-                  </select>
-              </div>
-              <div style="flex: 1;">
-                  <label style="font-size: 0.8rem; color: #ccc;">Base Nota (Grado 0)</label>
-                  <input type="number" id="global-midi-base" min="0" max="127" style="width: 100%; padding: 4px; background: rgba(0,0,0,0.5); color: white; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px;">
-              </div>
-          </div>
-          <div style="font-size: 0.75rem; color: #888;">
-              El Canal MIDI y la Nota Base determinan qué envía este teclado al Bridge / midiControl.
-          </div>
-      `;
-      
-      uiPanel.appendChild(midiConfigContainer);
-
-      const chSelect = document.getElementById('global-midi-channel');
-      const baseInput = document.getElementById('global-midi-base');
-
-      chSelect.value = window.userMidiChannel;
-      baseInput.value = window.userBaseMidiNote;
-
-      chSelect.addEventListener('change', (e) => {
-          window.userMidiChannel = parseInt(e.target.value, 10);
-          localStorage.setItem('userMidiChannel', window.userMidiChannel);
-      });
-
-      baseInput.addEventListener('change', (e) => {
-          window.userBaseMidiNote = parseInt(e.target.value, 10);
-          localStorage.setItem('userBaseMidiNote', window.userBaseMidiNote);
-      });
+      injectMidiConfigUI(document, window);
   });
 }

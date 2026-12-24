@@ -1,5 +1,4 @@
 import HexGrid from './hexgrid.js';
-import { PYTHAGOREAN_53, getIntervalsForPythagoreanDegree } from './pythagorean53.js';
 
 export const EDO53_DEGREES = [
   { degree: 0, hex: "hex-14-12" },
@@ -109,11 +108,10 @@ function getDirectionsFromDegree(refDegree) {
     return directions;
 }
 
-function getFillColor(degree, octave, mosaic, referenceDegree = -1) {
+function getFillColor(degree, octave, mosaic, directions = null) {
   let rgbaStr = degreeColors[degree];
   
-  if (referenceDegree !== -1) {
-     const directions = getDirectionsFromDegree(referenceDegree);
+  if (directions) {
      const dir = directions[degree];
      if (dir === 'root') {
         rgbaStr = 'rgba(59, 130, 246, 0.9)'; // Blue
@@ -166,6 +164,7 @@ export function renderEdo53Keyboard(referenceDegree = -1, isInit = false) {
   const mosaics = [-1, 0, 1]; // -1 = Tessellate Down, 0 = Center, 1 = Tessellate Up
   const tessDx = -5; // Wilson vector for 53 EDO tessellation up
   const tessDy = 4;
+  const directions = referenceDegree !== -1 ? getDirectionsFromDegree(referenceDegree) : null;
   
   mosaics.forEach(mosaic => {
     octaves.forEach(octave => {
@@ -182,7 +181,7 @@ export function renderEdo53Keyboard(referenceDegree = -1, isInit = false) {
         // Prevent overwriting a center tile with a faint tessellation tile
         if (targetHex.noteDegree !== undefined && mosaic !== 0) return; 
 
-        renderKey(targetHex, note.degree, octave, mosaic, referenceDegree);
+        renderKey(targetHex, note.degree, octave, mosaic, directions);
       });
     });
 
@@ -192,7 +191,7 @@ export function renderEdo53Keyboard(referenceDegree = -1, isInit = false) {
     if (oct2Root) {
       oct2Root = HexGrid.getHexByWilsonCoords(oct2Root.id, tessDx * mosaic, tessDy * mosaic);
       if (oct2Root && !(oct2Root.noteDegree !== undefined && mosaic !== 0)) {
-        renderKey(oct2Root, 0, 2, mosaic, referenceDegree);
+        renderKey(oct2Root, 0, 2, mosaic, directions);
       }
     }
   });
@@ -209,13 +208,13 @@ export function renderEdo53Keyboard(referenceDegree = -1, isInit = false) {
   }
 }
 
-function renderKey(targetHex, renderDegree, octave, mosaic, referenceDegree = -1) {
+function renderKey(targetHex, renderDegree, octave, mosaic, directions = null) {
   HexGrid.setText(targetHex.id, formatHexText(renderDegree, octave, mosaic));
   targetHex.noteDegree = renderDegree;
   targetHex.noteOctave = octave;
   
   // Use setHexColor so hexgrid.js remembers the color for the Note OFF animation
-  HexGrid.setHexColor(targetHex.id, getFillColor(renderDegree, octave, mosaic, referenceDegree));
+  HexGrid.setHexColor(targetHex.id, getFillColor(renderDegree, octave, mosaic, directions));
   
   const poly = targetHex.polygon;
   // Clear any inline fill style that would override the SVG fill attribute used by click events

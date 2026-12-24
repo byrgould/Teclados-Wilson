@@ -4,7 +4,9 @@
     "test": "node --test"
   },
   "dependencies": {
-    "jsdom": "29.1.1",
     "ws": "8.22.0"
+  },
+  "devDependencies": {
+    "jsdom": "29.1.1"
   }
 }

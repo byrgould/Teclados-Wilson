@@ -214,6 +214,15 @@ export function createDalessandroLiveController() {
         if (!Number.isInteger(deg) || deg < 0 || deg > 41) {
           return { action: 'ignored', degrees: currentDegrees(), splitOverrides: {} };
         }
+        if (event.velocity !== undefined && Number(event.velocity) === 0) {
+          liveDegrees.delete(deg);
+          const degrees = Array.from(liveDegrees);
+          return {
+            action: 'live_update',
+            degrees,
+            splitOverrides: getSplitOverridesForDegrees(degrees)
+          };
+        }
         presetDegrees = [];
         liveDegrees.add(deg);
         const degrees = Array.from(liveDegrees);

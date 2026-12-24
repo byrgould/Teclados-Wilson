@@ -101,6 +101,13 @@ describe('D\'Alessandro Hybrid B+C MIDI Bridge & Visual Sync', () => {
         const resOff = ctrl.handleMidiControl({ protocol: 'control', type: 'noteoff', channel: 16, note: 5, velocity: 0 });
         assert.deepEqual(resOff.degrees, [14]);
 
+        // Note On with velocity 0 acts as Note Off
+        const resOnZero = ctrl.handleMidiControl({ protocol: 'control', type: 'noteon', channel: 16, note: 21, velocity: 100 });
+        assert.deepEqual(resOnZero.degrees, [14, 21]);
+        const resVelZero = ctrl.handleMidiControl({ protocol: 'control', type: 'noteon', channel: 16, note: 21, velocity: 0 });
+        assert.equal(resVelZero.action, 'live_update');
+        assert.deepEqual(resVelZero.degrees, [14]);
+
         // CC 123 All Notes Off clears everything
         const resPanic = ctrl.handleMidiControl({ protocol: 'control', type: 'all_notes_off', channel: 16, controller: 123 });
         assert.equal(resPanic.action, 'clear');

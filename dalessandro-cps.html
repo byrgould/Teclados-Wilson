@@ -53,8 +53,6 @@
     #ui-panel {
       position: absolute;
       top: 70px;
-      max-height: calc(100vh - 100px);
-      overflow-y: auto;
       right: 30px;
       background: rgba(30, 30, 40, 0.85);
       border: 1px solid rgba(255, 255, 255, 0.15);
@@ -394,6 +392,7 @@
 
   <script type="module">
     import { initDalessandroModule, splitStates, activeCategories, renderDalessandroKeyboard, updateHighlightsOnly, applySplitOverrides, activeHighlightSet, DALESSANDRO_DEGREES } from './dalessandro.js';
+    import { initOscClient } from './osc-client.js';
     import { EIKOSANY_DATA } from './eikosany-data.js';
     import { PENTADEKANY_2_6, PENTADEKANY_4_6 } from './pentadekany-data.js';
     import { HEXANY_1_6, HEXANY_5_6 } from './hexany-data.js';
@@ -479,11 +478,6 @@
           sets = PENTADEKANY_2_6[type];
       } else if (structure === '4_6_Pentadekany' && PENTADEKANY_4_6[type]) {
           sets = PENTADEKANY_4_6[type];
-          if (structure === '4_6_Pentadekany' && type === 'Pentanies') {
-              console.log("DEBUG 4_6_Pentadekany > Pentanies:");
-              console.log("sets:", sets);
-              console.log("Length:", sets ? sets.length : 'null/undefined');
-          }
       } else if (structure === '1_6_Hexany' && HEXANY_1_6[type]) {
           sets = HEXANY_1_6[type];
       } else if (structure === '5_6_Hexany' && HEXANY_5_6[type]) {
@@ -643,7 +637,7 @@
       const inputVal = highlightInput.value;
       if (!inputVal.trim()) {
          activeHighlightSet.length = 0;
-         renderDalessandroKeyboard();
+         updateHighlightsOnly();
          return;
       }
       
@@ -653,13 +647,13 @@
                           
       activeHighlightSet.length = 0; // clear array
       activeHighlightSet.push(...new Set(set)); // add unique new items
-      renderDalessandroKeyboard();
+      updateHighlightsOnly();
     });
 
     document.getElementById("btn-clear-highlight").addEventListener("click", () => {
       highlightInput.value = "";
       activeHighlightSet.length = 0;
-      renderDalessandroKeyboard();
+      updateHighlightsOnly();
     });
 
 
@@ -690,95 +684,9 @@
       return parseFloat(document.getElementById("osc-base").value) || 168.0;
     };
 
-    // --- OSC WEBSOCKET & LOGIC ---
-    class OSCMessage {
-      constructor(address, types, args) {
-        this.address = address;
-        this.types = "," + types;
-        this.args = args;
-      }
-
-      encode() {
-        const addrBuf = this.stringToBuffer(this.address);
-        const typesBuf = this.stringToBuffer(this.types);
-        const argsBuf = this.argsToBuffer();
-
-        const totalSize = addrBuf.length + typesBuf.length + argsBuf.length;
-        const buffer = new Uint8Array(totalSize);
-        buffer.set(addrBuf, 0);
-        buffer.set(typesBuf, addrBuf.length);
-        buffer.set(argsBuf, addrBuf.length + typesBuf.length);
-        return buffer.buffer;
-      }
-
-      stringToBuffer(str) {
-        const content = new TextEncoder().encode(str);
-        const len = content.length + 1; // null terminator
-        const paddedLen = Math.ceil(len / 4) * 4;
-        const buffer = new Uint8Array(paddedLen);
-        buffer.set(content);
-        return buffer;
-      }
-
-      argsToBuffer() {
-        let size = 0;
-        const tChars = this.types.substring(1).split("");
-        tChars.forEach(t => { if (t==="i" || t==="f") size += 4; });
-        
-        const buffer = new ArrayBuffer(size);
-        const view = new DataView(buffer);
-        let offset = 0;
-        tChars.forEach((t, idx) => {
-          if (t === "i") { view.setInt32(offset, this.args[idx], false); offset += 4; }
-          else if (t === "f") { view.setFloat32(offset, this.args[idx], false); offset += 4; }
-        });
-        return new Uint8Array(buffer);
-      }
-    }
-
-    window.oscStatus = {
-      enabled: false,
-      linked: false,
-      ip: "127.0.0.1",
-      port: 57120,
-      socket: null
-    };
-
-    const oscMonitor = document.getElementById("osc-monitor");
-    const oscLog = [];
-    
-    function updateOscMonitor(msg) {
-      oscLog.push(msg);
-      if (oscLog.length > 3) oscLog.shift();
-      if (oscMonitor) {
-        oscMonitor.textContent = '';
-        oscLog.forEach(function(entry, i) {
-          if (i > 0) oscMonitor.appendChild(document.createElement('br'));
-          oscMonitor.appendChild(document.createTextNode(entry));
-        });
-      }
-    }
-
-    function updateStatusVisuals() {
-      const ledSend = document.getElementById("osc-led-send");
-      if (ledSend) ledSend.style.background = oscStatus.enabled ? "#2b8a3e" : "#ff9b9b";
-      const ledLink = document.getElementById("osc-led-link");
-      if (ledLink) ledLink.style.background = oscStatus.linked ? "#2b8a3e" : "#ff9b9b";
-    }
-
-    function initWebSocket() {
-      if (oscStatus.socket) oscStatus.socket.close();
-      const wsUrl = `ws://${window.location.hostname || "localhost"}:8081`;
-      oscStatus.socket = new WebSocket(wsUrl);
-      oscStatus.socket.binaryType = "arraybuffer";
-
-      oscStatus.socket.onopen = () => {
-        oscStatus.linked = true;
-        updateStatusVisuals();
-        updateOscMonitor("Vínculo Bridge Establecido (WS)");
-      };
-
-      oscStatus.socket.onmessage = (event) => {
+    initOscClient({
+      precision: 2,
+      onMessage: (event, { updateOscMonitor }) => {
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === "midi_control" && msg.data) {
@@ -794,56 +702,7 @@
             }
           }
         } catch (_) {}
-      };
-
-      oscStatus.socket.onclose = () => {
-        oscStatus.linked = false;
-        updateStatusVisuals();
-        updateOscMonitor("Vínculo Bridge Perdido. Reintentando...");
-        setTimeout(initWebSocket, 5000);
-      };
-    }
-    initWebSocket();
-
-    window.dispatchOSC = function(address, types, args) {
-      const forcedTypes = types.replace(/i/g, "f");
-      const visualArgs = args.map(a => typeof a === "number" ? a.toFixed(2) : a).join(", ");
-      updateOscMonitor(`[${address}, ${visualArgs}]`);
-
-      if (oscStatus.enabled && oscStatus.linked && oscStatus.socket.readyState === WebSocket.OPEN) {
-        const msg = new OSCMessage(address, forcedTypes, args);
-        const packet = msg.encode();
-        
-        oscStatus.socket.send(JSON.stringify({
-          type: "osc",
-          ip: oscStatus.ip,
-          port: oscStatus.port,
-          message: Array.from(new Uint8Array(packet))
-        }));
       }
-    };
-
-    document.getElementById("osc-ip").addEventListener("input", (e) => oscStatus.ip = e.target.value);
-    document.getElementById("osc-port").addEventListener("input", (e) => oscStatus.port = parseInt(e.target.value) || 0);
-    document.getElementById("osc-toggle").addEventListener("change", (e) => {
-      oscStatus.enabled = e.target.checked;
-      updateStatusVisuals();
-      updateOscMonitor(oscStatus.enabled ? "OSC Habilitado" : "OSC Deshabilitado");
-    });
-
-    document.getElementById("osc-octave").addEventListener("change", (e) => {
-      const val = parseFloat(e.target.value);
-      if (typeof window.dispatchOSC === 'function') {
-        window.dispatchOSC('/param/a/octave', 'f', [val]);
-      }
-    });
-
-    document.getElementById("btn-panic-notes").addEventListener("click", () => {
-      window.dispatchOSC('/allnotesoff', '', []);
-    });
-
-    document.getElementById("btn-panic-sound").addEventListener("click", () => {
-      window.dispatchOSC('/allsoundoff', '', []);
     });
   </script>
 

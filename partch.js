@@ -208,7 +208,7 @@ export function renderPartchKeyboard() {
           targetHexId = `hex-${parseInt(parts[1], 10) + 4}-${parseInt(parts[2], 10) + 5}`;
         }
         
-        const targetHex = HexGrid.hexagons.find(h => h.id === targetHexId);
+        const targetHex = HexGrid.getHexById(targetHexId);
         if (targetHex) {
           // Set the label
           HexGrid.setText(targetHexId, formatHexText(note, displayRatioStr));
@@ -252,22 +252,26 @@ export function renderPartchKeyboard() {
 
 
   // --- Aplicar Highlight Sets ---
-  HexGrid.hexagons.forEach(hex => {
-    if (hex.noteDegree !== undefined) {
-      const noteInfo = PARTCH_DEGREES.find(n => n.degree === hex.noteDegree);
-      if (activeHighlightSet && activeHighlightSet.length > 0 && noteInfo && activeHighlightSet.includes(noteInfo.degree)) {
-         hex.polygon.style.stroke = '#ffea00';
-         hex.polygon.style.strokeWidth = '4px';
-         hex.polygon.style.strokeDasharray = 'none';
-      } else {
-         hex.polygon.style.stroke = 'rgba(255, 255, 255, 0.1)';
-         hex.polygon.style.strokeWidth = '1px';
-      }
-    }
-  });
+  updatePartchHighlightsOnly();
 
   // Recortar la grilla para ocultar los hexágonos vacíos y hacer zoom en los activos
   autoCropSvg();
+}
+
+export function updatePartchHighlightsOnly() {
+  const highlightLookup = new Set(activeHighlightSet || []);
+  HexGrid.hexagons.forEach(hex => {
+    if (hex.noteDegree !== undefined && hex.polygon) {
+      if (highlightLookup.has(hex.noteDegree)) {
+        hex.polygon.style.stroke = '#ffea00';
+        hex.polygon.style.strokeWidth = '4px';
+        hex.polygon.style.strokeDasharray = 'none';
+      } else {
+        hex.polygon.style.stroke = 'rgba(255, 255, 255, 0.1)';
+        hex.polygon.style.strokeWidth = '1px';
+      }
+    }
+  });
 }
 
 // Oculta hexágonos vacíos y ajusta el viewBox del SVG para maximizar el tamaño

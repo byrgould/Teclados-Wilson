@@ -11,7 +11,7 @@ echo =========================================
 if not exist node_modules (
     echo [INFO] No se encontraron las librerías necesarias.
     echo [INFO] Instalando dependencias (esto pasará solo la primera vez)...
-    call npm install
+    call npm install --omit=dev
     if %errorlevel% neq 0 (
         echo [ERROR] Hubo un problema al instalar las dependencias. 
         echo [ERROR] Asegurate de tener Node.js instalado en tu computadora.

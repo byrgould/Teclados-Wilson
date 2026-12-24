@@ -15,7 +15,7 @@ echo "========================================="
 if [ ! -d "node_modules" ]; then
     echo "[INFO] No se encontraron las librerías necesarias."
     echo "[INFO] Instalando dependencias (esto pasará solo la primera vez)..."
-    npm install
+    npm install --omit=dev
     if [ $? -ne 0 ]; then
         echo ""
         echo "[ERROR] Hubo un problema al instalar las dependencias." 

@@ -165,7 +165,7 @@ export function renderCentaurKeyboard(size = 12) {
   allNotes.push({ degree: 0, hex: root2hex, octave: 2 });
   
   allNotes.forEach(note => {
-    let targetHex = HexGrid.hexagons.find(h => h.id === note.hex);
+    let targetHex = HexGrid.getHexById(note.hex);
     if (!targetHex) return;
     
     renderKey(targetHex, note.degree, note.octave);
